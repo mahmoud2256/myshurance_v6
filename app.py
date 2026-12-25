@@ -36,8 +36,8 @@ header[data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 1.5rem; max-width: 1250px; }
 [data-testid="stSidebar"] { background: linear-gradient(180deg, %TEAL%, %DARK%); %DIR% }
 @media (max-width: 640px) {
-  [data-testid="stSidebar"] { width: 45vw !important; min-width: 45vw !important; max-width: 45vw !important; }
-  [data-testid="stSidebar"] > div { width: 45vw !important; min-width: 45vw !important; }
+  [data-testid="stSidebar"] { width: 50vw !important; min-width: 50vw !important; max-width: 50vw !important; }
+  [data-testid="stSidebar"] > div { width: 50vw !important; min-width: 50vw !important; }
   [data-testid="stSidebar"] [role="radiogroup"] label { padding: 10px 6px; }
   [data-testid="stSidebar"] [role="radiogroup"] label p { font-size: 14px; white-space: nowrap; }
 }

@@ -144,41 +144,52 @@ def _gemini_schema(kind):
             "required": list(src["required"])}
 
 
+_GEM_MODEL_OK = None  # آخر موديل اشتغل، عشان منجربش اللي مش موجود كل مرة
+
+
 def _call_gemini(jpeg_bytes, kind):
     import json
 
     import requests
+    global _GEM_MODEL_OK
     key = S.secret("GEMINI_API_KEY")
     models = []
-    for m in (S.secret("GEMINI_MODEL"),) + GEMINI_MODELS:
+    for m in (_GEM_MODEL_OK, S.secret("GEMINI_MODEL")) + GEMINI_MODELS:
         if m and m not in models:
             models.append(m)
-    body = {"contents": [{"role": "user", "parts": [
-                {"text": PROMPTS[kind]},
-                {"inlineData": {"mimeType": "image/jpeg",
-                                "data": base64.b64encode(jpeg_bytes).decode()}}]}],
-            "generationConfig": {"responseMimeType": "application/json",
-                                 "responseSchema": _gemini_schema(kind), "temperature": 0}}
+    base_cfg = {"responseMimeType": "application/json",
+                "responseSchema": _gemini_schema(kind),
+                "temperature": 0}
+    img_part = {"inlineData": {"mimeType": "image/jpeg",
+                               "data": base64.b64encode(jpeg_bytes).decode()}}
     last = None
     for model in models:
-        try:
-            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                              params={"key": key}, json=body, timeout=90)
-        except Exception as e:  # noqa: BLE001
-            last = f"{model}: {e}"
-            continue
-        if r.status_code == 404:  # الموديل مش موجود في الحساب ده: نجرب اللي بعده
-            last = f"{model}: not found"
-            continue
-        if r.status_code >= 400:
-            last = f"{model}: {r.status_code} {r.text[:150]}"
-            continue
-        parts = (((r.json().get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
-        text = "".join(pt.get("text", "") for pt in parts)
-        if not text:
-            last = f"{model}: empty response"
-            continue
-        return json.loads(text)
+        # أول محاولة من غير تفكير (أسرع بكتير)، ولو الموديل مش بيقبلها نجرب من غيرها
+        for extra in ({"thinkingConfig": {"thinkingBudget": 0}}, {}):
+            cfg = dict(base_cfg)
+            cfg.update(extra)
+            body = {"contents": [{"role": "user", "parts": [{"text": PROMPTS[kind]}, img_part]}],
+                    "generationConfig": cfg}
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": key}, json=body, timeout=45)
+            except Exception as e:  # noqa: BLE001
+                last = f"{model}: {e}"
+                break
+            if r.status_code == 404:  # الموديل مش متاح للحساب: نجرب اللي بعده
+                last = f"{model}: not found"
+                break
+            if r.status_code >= 400:
+                last = f"{model}: {r.status_code} {r.text[:150]}"
+                continue
+            parts = (((r.json().get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+            text = "".join(pt.get("text", "") for pt in parts)
+            if not text:
+                last = f"{model}: empty response"
+                continue
+            _GEM_MODEL_OK = model
+            return json.loads(text)
     raise ValueError(last or "gemini: no model worked")
 
 

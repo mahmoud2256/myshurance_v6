@@ -59,6 +59,19 @@ def claude_available():
     return bool(S.secret("ANTHROPIC_API_KEY"))
 
 
+# موديلات Gemini (أول واحد بيشتغل هو اللي بيتستخدم؛ تقدر تحدد GEMINI_MODEL في Secrets)
+GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest")
+
+
+def gemini_available():
+    return bool(S.secret("GEMINI_API_KEY"))
+
+
+def ai_available():
+    """فيه أي مفتاح ذكاء اصطناعي مضبوط؟ (Anthropic أو Gemini)"""
+    return claude_available() or gemini_available()
+
+
 def tesseract_available():
     try:
         import pytesseract
@@ -96,6 +109,77 @@ def _call_claude(jpeg_bytes, kind):
         if block.type == "tool_use":
             return dict(block.input)
     raise ValueError("no tool output")
+
+
+_G_TYPES = {"string": "STRING", "boolean": "BOOLEAN", "integer": "INTEGER",
+            "number": "NUMBER", "array": "ARRAY", "object": "OBJECT"}
+
+
+def _g_field(spec):
+    """يحوّل تعريف حقل من صيغة Anthropic لصيغة Gemini (nullable بدل ["string","null"])."""
+    t = spec.get("type", "string")
+    nullable = False
+    if isinstance(t, list):
+        real = [x for x in t if x != "null"]
+        nullable = "null" in t
+        t = real[0] if real else "string"
+    out = {"type": _G_TYPES.get(t, "STRING")}
+    if spec.get("description"):
+        out["description"] = spec["description"]
+    if spec.get("enum"):
+        out["enum"] = list(spec["enum"])
+        out["format"] = "enum"
+    if out["type"] == "ARRAY":
+        out["items"] = _g_field(spec.get("items") or {"type": "string"})
+        out["items"].pop("nullable", None)
+    if nullable:
+        out["nullable"] = True
+    return out
+
+
+def _gemini_schema(kind):
+    src = TOOLS[kind]["input_schema"]
+    return {"type": "OBJECT",
+            "properties": {k: _g_field(v) for k, v in src["properties"].items()},
+            "required": list(src["required"])}
+
+
+def _call_gemini(jpeg_bytes, kind):
+    import json
+
+    import requests
+    key = S.secret("GEMINI_API_KEY")
+    models = []
+    for m in (S.secret("GEMINI_MODEL"),) + GEMINI_MODELS:
+        if m and m not in models:
+            models.append(m)
+    body = {"contents": [{"role": "user", "parts": [
+                {"text": PROMPTS[kind]},
+                {"inlineData": {"mimeType": "image/jpeg",
+                                "data": base64.b64encode(jpeg_bytes).decode()}}]}],
+            "generationConfig": {"responseMimeType": "application/json",
+                                 "responseSchema": _gemini_schema(kind), "temperature": 0}}
+    last = None
+    for model in models:
+        try:
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                              params={"key": key}, json=body, timeout=90)
+        except Exception as e:  # noqa: BLE001
+            last = f"{model}: {e}"
+            continue
+        if r.status_code == 404:  # الموديل مش موجود في الحساب ده: نجرب اللي بعده
+            last = f"{model}: not found"
+            continue
+        if r.status_code >= 400:
+            last = f"{model}: {r.status_code} {r.text[:150]}"
+            continue
+        parts = (((r.json().get("candidates") or [{}])[0]).get("content") or {}).get("parts") or []
+        text = "".join(pt.get("text", "") for pt in parts)
+        if not text:
+            last = f"{model}: empty response"
+            continue
+        return json.loads(text)
+    raise ValueError(last or "gemini: no model worked")
 
 
 def _tesseract_text(img, lang):
@@ -350,6 +434,11 @@ def read_document(file, kind):
             raw, out["engine"] = _call_claude(jpeg, kind), "claude"
         except Exception as e:  # noqa: BLE001
             out["errors"].append(str(e)[:200])
+    if raw is None and gemini_available():
+        try:
+            raw, out["engine"] = _call_gemini(jpeg, kind), "gemini"
+        except Exception as e:  # noqa: BLE001
+            out["errors"].append(str(e)[:200])
     if raw is None and tesseract_available():
         raw, out["engine"] = _tesseract_read(img, kind), "tesseract"
     if raw is None:
@@ -373,7 +462,10 @@ def read_all(nid_file, card_file):
         res["uncertain"] |= set(part["uncertain"])
         res["warnings"] += part["warnings"]
         res["errors"] += part["errors"]
-        res["engine"] = "claude" if "claude" in (res["engine"], part["engine"]) else (res["engine"] or part["engine"])
+        if part["engine"] in ("claude", "gemini"):
+            res["engine"] = part["engine"]
+        elif not res["engine"]:
+            res["engine"] = part["engine"]
     if nid and card:
         n, c = nid["data"], card["data"]
         # تاريخ الميلاد على الكارنيه لو مختلف عن اللي في الرقم القومي: نحذّر ونعتمد الرقم القومي

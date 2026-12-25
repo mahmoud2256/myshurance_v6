@@ -448,7 +448,7 @@ def show_preview(file, caption):
 
 def add_member_tab():
     """إضافة عضو بالمسح الذكي: ارفع البطاقة (والكارنيه) ← قراءة ← راجع ← إنشاء الطلب."""
-    st.caption(t("scan_privacy") if ocr.claude_available() else t("scan_no_ai"))
+    st.caption(t("scan_privacy") if ocr.ai_available() else t("scan_no_ai"))
     ss = st.session_state
     ss.setdefault("up_ver", 0)
     ss.setdefault("scan_ver", 0)
@@ -469,6 +469,8 @@ def add_member_tab():
     if res:
         if res["engine"] == "claude":
             st.success(t("scan_engine_claude"))
+        elif res["engine"] == "gemini":
+            st.success(t("scan_engine_gemini"))
         elif res["engine"] == "tesseract":
             st.warning(t("scan_engine_ocr"))
         for w in res["warnings"]:
@@ -833,7 +835,7 @@ def page_settings():
     else:
         st.warning(t("email_off"))
     st.subheader(t("set_scan"))
-    if ocr.claude_available():
+    if ocr.ai_available():
         st.success(t("scan_ai_on"))
     else:
         st.warning(t("scan_no_ai"))

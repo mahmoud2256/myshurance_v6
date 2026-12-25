@@ -9,6 +9,7 @@ pytesseract>=0.3.10
 supabase>=2.5
 tzdata
 anthropic>=0.40
+requests>=2.31
 opencv-python-headless>=4.8
 reportlab>=4.0
 arabic-reshaper>=3.0

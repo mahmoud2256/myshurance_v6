@@ -60,7 +60,7 @@ def claude_available():
 
 
 # موديلات Gemini (أول واحد بيشتغل هو اللي بيتستخدم؛ تقدر تحدد GEMINI_MODEL في Secrets)
-GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest")
+GEMINI_MODELS = ("gemini-3.1-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash")
 
 
 def gemini_available():
@@ -188,8 +188,17 @@ def _call_gemini(jpeg_bytes, kind):
             if not text:
                 last = f"{model}: empty response"
                 continue
+            try:
+                got = json.loads(text)
+            except Exception:  # noqa: BLE001
+                last = f"{model}: bad json"
+                continue
+            # لو الموديل السريع مرجّعش ولا قيمة مفيدة، نجرب موديل أقوى
+            if not (got.get("name") or got.get("national_id") or got.get("card_no")):
+                last = f"{model}: read nothing"
+                continue
             _GEM_MODEL_OK = model
-            return json.loads(text)
+            return got
     raise ValueError(last or "gemini: no model worked")
 
 

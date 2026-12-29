@@ -1436,14 +1436,14 @@ def add_school(name, policy_no, provider_name, provider_email=None):
     return rec, None
 
 
-def update_school(policy_no, name, provider_name, active):
+def update_school(policy_no, name, provider_name, active, provider_email=None):
     s = school_list().get(str(policy_no))
     name = nn(name)
     if not in_scope(policy_no):
         return "err_scope"
     if not s or not s["id"] or not name:
         return "err_school_fields"
-    pid, err = _ensure_provider(provider_name, None)
+    pid, err = _ensure_provider(provider_name, provider_email)
     if err:
         return err
     update("client_companies", s["id"], {"name": name, "provider_id": pid, "is_active": bool(active)})

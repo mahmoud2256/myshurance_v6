@@ -49,11 +49,11 @@ DEPENDENCIES = ["PRINCIPAL", "SPOUSE", "CHILD", "OTHER"]
 
 # حقول العضو اللي بتتنقل في طلب الإضافة
 MEMBER_FIELDS = ["name", "staff_no", "card_no", "national_id", "phone", "dependency", "dob",
-                 "gender", "category", "source_start", "source_end"]
+                 "gender", "category", "source_start", "source_end", "plan"]
 
 COLS = {
     "members": ["name", "staff_no", "card_no", "national_id", "phone", "policy_no", "dependency", "dob",
-                "gender", "category", "source_start", "source_end", "status", "termination_date", "portal_pw"],
+                "gender", "category", "source_start", "source_end", "status", "termination_date", "portal_pw", "plan"],
     "requests": ["ref_no", "type", "member_id", "member_name", "staff_no", "policy_no", "effective_date",
                  "details", "payload", "status", "created_by", "updated_at"],
     "policies": ["policy_no", "type", "start_date", "end_date", "premium", "status"],
@@ -306,18 +306,22 @@ def find_member(policy_no, staff_no=None, name=None, members=None):
 
 
 ALIASES = {
-    "staff_no": ["employee no", "employee number", "emp no", "staff no", "staff number", "staff id",
+    "staff_no": ["employee no", "employee number", "emp no", "staff no", "staff number", "staff id", "staff",
                  "الرقم الوظيفي", "الرقم الوظيفي staff number"],
-    "name": ["employee name", "insured name", "member name", "full name", "name", "الاسم", "الاسم الكامل"],
-    "card_no": ["card number", "card no", "card", "رقم كارت التأمين", "رقم الكارت"],
+    "name": ["employee name", "insured name", "member name", "full name", "name", "adherentname", "adherent name",
+             "الاسم", "الاسم الكامل"],
+    "card_no": ["card number", "card no", "card", "individual", "رقم كارت التأمين", "رقم الكارت"],
     "national_id": ["national id", "nid", "الرقم القومي"],
-    "dob": ["date of birth", "dob", "birth date", "birthdate", "تاريخ الميلاد"],
+    "dob": ["date of birth", "dob", "d o b", "birth date", "birthdate", "تاريخ الميلاد"],
     "gender": ["gender", "sex", "النوع"],
     "category": ["category", "class", "tier", "الفئة"],
     "dependency": ["dependency", "relation", "relationship", "member type", "نوع العضو",
                    "نوع العضو dependency"],
-    "source_start": ["start date", "effective date", "inception date", "تاريخ السريان بالمصدر"],
+    "source_start": ["start date", "effective date", "inception date", "firsteligibilitydate", "first eligibility date",
+                     "تاريخ السريان بالمصدر"],
     "source_end": ["end date", "expiry date", "expiry", "expiry date ", "تاريخ الانتهاء بالمصدر"],
+    "phone": ["phone", "mobile", "mobile number", "mobile no", "phone number", "رقم الموبايل", "الموبايل"],
+    "plan": ["tsname", "plan", "plan name", "الخطة", "اسم الخطة"],
 }
 
 
@@ -330,24 +334,82 @@ def detect_columns(df):
     return {f: cols[_hn(n)] for f, names in ALIASES.items() for n in names[::-1] if _hn(n) in cols}
 
 
+_DEP_MAP = {"PRINCIPLE": "PRINCIPAL", "EMPLOYEE": "PRINCIPAL", "MAIN": "PRINCIPAL", "SELF": "PRINCIPAL",
+            "WIFE": "SPOUSE", "HUSBAND": "SPOUSE", "SON": "CHILD", "DAUGHTER": "CHILD", "KID": "CHILD"}
+
+
+def clean_staff(v):
+    """رقم وظيفي: يشيل علامات الاقتباس اللي إكسل بيحطها قدام الأرقام ('13001')."""
+    s = str_id(v)
+    return (s.strip("'\"` \u2018\u2019").strip() or None) if s else None
+
+
+def clean_name(v):
+    s = re.sub(r"\s+", " ", str(v).replace("\xa0", " ")).strip()
+    if re.search(r"[A-Za-z]", s):
+        s = re.sub(r"\s+", " ", s.replace("\u0622", "")).strip()  # حرف "آ" الدخيل في الأسماء الإنجليزية (ترميز بايظ)
+    return s
+
+
+def clean_phone(v):
+    d = re.sub(r"\D", "", str(nn(v) or ""))
+    if len(d) == 10 and d.startswith("1"):  # إكسل بيشيل الصفر من أول الموبايل
+        d = "0" + d
+    return d or None
+
+
 def rows_from_df(df, mapping):
-    """mapping: field -> اسم عمود في الملف."""
+    """mapping: field -> اسم عمود في الملف. المفاتيح اللي بتبدأ بـ _ للتقرير بس (مبتتحفظش)."""
     out = []
-    for _, r in df.iterrows():
+    for i, (_, r) in enumerate(df.iterrows()):
         g = lambda f: r.get(mapping[f]) if mapping.get(f) is not None else None  # noqa: E731
         name = nn(g("name"))
         if not name:
             continue
         nid = str_id(g("national_id"))
+        good_nid = bool(nid and nid.isdigit() and len(nid) == 14)
+        dep = str(nn(g("dependency")) or "").strip().upper()
+        plan = nn(g("plan"))
         row = {
-            "name": str(name), "staff_no": str_id(g("staff_no")), "card_no": str_id(g("card_no")),
-            "national_id": nid if nid and nid.isdigit() and len(nid) == 14 else None,
+            "name": clean_name(name), "staff_no": clean_staff(g("staff_no")), "card_no": str_id(g("card_no")),
+            "national_id": nid if good_nid else None,
+            "phone": clean_phone(g("phone")),
             "dob": to_iso(g("dob")), "gender": norm_gender(g("gender")), "category": norm_category(g("category")),
-            "dependency": (str(nn(g("dependency"))).upper() if nn(g("dependency")) else None),
+            "dependency": _DEP_MAP.get(dep, dep) or None,
             "source_start": to_iso(g("source_start")), "source_end": to_iso(g("source_end")),
+            "plan": str(plan) if plan else None,
+            "_nid_raw": nid, "_row": i + 2,
         }
         out.append(row)
     return out
+
+
+def _public(row):
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
+def import_report(rows, total_rows=None):
+    """تقرير قبل التنفيذ: أعداد + مشاكل لازم تتراجع. يرجّع dict."""
+    from collections import Counter
+    issues = []
+    nids, staffs = Counter(r["national_id"] for r in rows if r["national_id"]), Counter(r["staff_no"] for r in rows if r["staff_no"])
+    for r in rows:
+        def bad(kind):
+            issues.append({"row": r["_row"], "name": r["name"], "kind": kind})
+        if not r["national_id"]:
+            bad("nid_invalid" if r.get("_nid_raw") else "nid_missing")
+        elif nids[r["national_id"]] > 1:
+            bad("nid_dup")
+        if r["staff_no"] and staffs[r["staff_no"]] > 1:
+            bad("staff_dup")
+        if not r["staff_no"]:
+            bad("staff_missing")
+        if not r["dob"]:
+            bad("dob_missing")
+    return {"total": len(rows), "skipped": (total_rows - len(rows)) if total_rows is not None else 0,
+            "by_dep": dict(Counter(r["dependency"] or "—" for r in rows)),
+            "by_plan": dict(Counter(r["plan"] or "—" for r in rows)),
+            "issues": issues}
 
 
 def upsert_members(policy_no, rows):
@@ -364,7 +426,7 @@ def upsert_members(policy_no, rows):
             by_staff[str_id(r["staff_no"])] = r["id"]
         by_name[norm_name(r["name"])] = r["id"]
     new_rows, updated, same = [], 0, 0
-    for row in rows:
+    for row in map(_public, rows):
         key = row.get("staff_no")
         rid = by_staff.get(key) if key else by_name.get(norm_name(row["name"]))
         if rid is None:
@@ -470,6 +532,28 @@ def notify_import(policy_no, new, upd, same, user):
     audit("member_import", "policy", policy_no, f"new {new} | updated {upd} | same {same}")
 
 
+def import_new_client(name, policy_no, provider_name, provider_email, rows, start, end, user):
+    """عميل جديد من شيت: يضيف العميل (لو مش موجود) + الأعضاء + تواريخ الوثيقة. يرجّع (نتيجة، كود_خطأ)."""
+    rows = [r for r in rows if nn(r.get("name"))]
+    if not rows:
+        return None, "err_import_empty"
+    no = re.sub(r"\s+", "", str(nn(policy_no) or ""))
+    created = False
+    if no not in school_list():
+        rec, err = add_school(name, no, provider_name, provider_email)
+        if err:
+            return None, err
+        created = True
+    elif not in_scope(no):
+        return None, "err_scope"
+    new, upd, same = upsert_members(no, rows)
+    if to_iso(start) or to_iso(end):
+        save_policy_dates(no, start, end)
+    notify_import(no, new, upd, same, user)
+    audit("client_imported", "school", no, f"{nn(name)} | new {new} | updated {upd} | created={created}")
+    return {"policy_no": no, "created": created, "new": new, "upd": upd, "same": same}, None
+
+
 def notify_policy(policy_no, start, end, user):
     pol, school = _ctx({"policy_no": policy_no})
     notify("policy_dates", "\n".join([
@@ -547,12 +631,21 @@ def census_filename(rtype, recs, school, policy=None, day=None):
 
 def _attachments_from(items):
     """ملف لكل وثيقة. طلب واحد: باسم العضو ورقمه والمدرسة. أكتر من طلب: باسم المدرسة والعدد.
-    الإضافة والحذف والترقية في ملف Census (3 صفحات)، وبدل الفاقد في ملف بسيط لوحده."""
-    census, repl = {}, {}
+    Allianz: الإضافة والحذف والترقية في ملف Census (3 صفحات). GlobeMed: ملف منفصل للإضافة وملف للحذف بتمبلتهم.
+    بدل الفاقد في ملف بسيط لوحده."""
+    census, repl, gm = {}, {}, {}
     for a in items:
-        if a:
+        if not a:
+            continue
+        if a["rtype"] in GM_COLS and export_style(a["policy"]) == "globemed":
+            gm.setdefault((a["policy"], a["rtype"]), []).append(a)
+        else:
             (census if a["rtype"] in CENSUS_COLS else repl).setdefault(a["policy"], []).append(a)
     files = []
+    for (pol, rt), lst in gm.items():
+        recs = [x["rec"] for x in lst]
+        files.append((census_filename(rt, recs, lst[0].get("school"), pol),
+                      globemed_workbook(rt, globemed_df(rt, pd.DataFrame(recs)))))
     for pol, lst in census.items():
         types = {x["rtype"] for x in lst}
         frames = {rt: census_df(rt, pd.DataFrame([x["rec"] for x in lst if x["rtype"] == rt])) for rt in types}
@@ -725,7 +818,7 @@ def create_add_request(policy_no, data, effective_date, user):
 
 def _snapshot(m):
     return {k: nn(m.get(k)) for k in ("name", "staff_no", "card_no", "national_id", "dob", "gender",
-                                      "category", "dependency", "source_start", "source_end", "phone")}
+                                      "category", "dependency", "source_start", "source_end", "phone", "plan")}
 
 
 def create_delete_request(member, effective_date, user, details=None):
@@ -897,7 +990,124 @@ def census_workbook(frames):
     return out.getvalue()
 
 
+# ───────────────────────── صيغة GlobeMed (SSC وأي عميل على GlobeMed) ─────────────────────────
+GM_SHEET = "Sample Sheet - Upload Additions"  # نفس اسم الشيت في تمبلت GlobeMed
+GM_COLS = {
+    "add": ["Serial", "First Name", "Second Name", "Last Name", "Date Of Birth (dd/mm/yyyy)", "Gender", "Relation",
+            " Staff #", "Plan/Level", "National ID", "Phone number", "Principle ID # ", "COMPANY NAME",
+            "Effective Date ", "REFERENCECODE", "Salary"],
+    "delete": ["Serial", "Name", "Individual no. ( Medical card no.)", "Effective date"],
+}
+_GM_DATE_COLS = {"Date Of Birth (dd/mm/yyyy)", "Effective Date ", "Effective date"}
+_GM_TEXT_COLS = {" Staff #", "National ID", "Phone number", "Principle ID # ", "Individual no. ( Medical card no.)",
+                 "REFERENCECODE"}
+_GM_REL = {"PRINCIPAL": "P", "SPOUSE": "S", "CHILD": "C"}
+
+
+def export_style(policy_no):
+    """صيغة ملف الإضافة/الحذف حسب شركة التأمين: globemed أو census (Allianz وغيرها)."""
+    return "globemed" if "globemed" in (provider_for(policy_no)["name"] or "").casefold() else "census"
+
+
+def _first_policy(reqs):
+    return str(reqs["policy_no"].iloc[0]) if len(reqs) and "policy_no" in reqs else ""
+
+
+def policy_plans(policy_no):
+    """الخطط المسمّاة الموجودة عند أعضاء الوثيقة (لو فاضية يبقى العميل شغال بالفئات A-D)."""
+    m = load("members")
+    m = m[m["policy_no"].astype(str) == str(policy_no)]
+    return sorted({str(p) for p in m["plan"].dropna() if str(p).strip()}) if "plan" in m else []
+
+
+def _split_name3(full):
+    w = str(nn(full) or "").split()
+    if len(w) <= 1:
+        return (w[0] if w else None), None, None
+    if len(w) == 2:
+        return w[0], None, w[1]
+    return w[0], w[1], " ".join(w[2:])
+
+
+def _staff_base(staff):
+    return re.sub(r"[_\-]\d+$", "", str(staff or "")).strip()
+
+
+def globemed_df(rtype, reqs):
+    if "created_at" in reqs.columns and len(reqs):
+        reqs = reqs.sort_values(["created_at", "ref_no"], kind="stable")
+    recs = reqs.to_dict("records")
+    pol = str(recs[0]["policy_no"]) if recs else ""
+    mem = load("members")
+    mem = mem[mem["policy_no"].astype(str) == pol] if len(mem) else mem
+    principals = {}
+    for m in mem.to_dict("records"):
+        if (nn(m.get("dependency")) or "").upper() == "PRINCIPAL" and str_id(m.get("staff_no")):
+            principals[_staff_base(m["staff_no"])] = str_id(m.get("card_no"))
+    by_id = {m["id"]: m for m in mem.to_dict("records")}
+    rows = []
+    for i, r in enumerate(recs, 1):
+        p = _payload(r)
+        eff = _to_date(r.get("effective_date"))
+        if rtype == "delete":
+            m = by_id.get(r.get("member_id")) or {}
+            card = str_id(p.get("card_no")) or str_id(m.get("card_no"))
+            rows.append({"Serial": i, "Name": nn(r.get("member_name")), GM_COLS["delete"][2]: card,
+                         "Effective date": eff})
+            continue
+        first, second, last = _split_name3(r.get("member_name"))
+        dep = str(nn(p.get("dependency")) or "").upper()
+        staff = str_id(p.get("staff_no")) or str_id(r.get("staff_no"))
+        rows.append({
+            "Serial": i, "First Name": first, "Second Name": second, "Last Name": last,
+            "Date Of Birth (dd/mm/yyyy)": _to_date(p.get("dob")), "Gender": norm_gender(p.get("gender")),
+            "Relation": _GM_REL.get(dep), " Staff #": staff,
+            "Plan/Level": nn(p.get("plan")) or norm_category(p.get("category")),
+            "National ID": nn(p.get("national_id")), "Phone number": nn(p.get("phone")),
+            "Principle ID # ": principals.get(_staff_base(staff)) if dep in ("SPOUSE", "CHILD") else None,
+            "COMPANY NAME": school_name(pol) or None, "Effective Date ": eff, "REFERENCECODE": None, "Salary": None})
+    return pd.DataFrame(rows, columns=GM_COLS[rtype])
+
+
+def globemed_workbook(rtype, df):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    ws = wb.active
+    ws.title = GM_SHEET
+    cols = GM_COLS[rtype]
+    ws.append(cols)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for rec in df.to_dict("records"):
+        ws.append([rec.get(c) if pd.notna(rec.get(c)) else None for c in cols])
+    for j, col in enumerate(cols, 1):
+        ws.column_dimensions[ws.cell(1, j).column_letter].width = max(12, min(34, len(col) + 4))
+        for row in range(2, ws.max_row + 1):
+            cell = ws.cell(row, j)
+            if col in _GM_DATE_COLS:
+                cell.number_format = "dd/mm/yyyy"
+            elif col in _GM_TEXT_COLS:
+                cell.number_format = "@"
+                if cell.value is not None:
+                    cell.value = str(cell.value)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def request_workbook(rtype, df, policy_no):
+    """ملف التحميل/المرفق للإضافة والحذف والترقية حسب صيغة شركة التأمين."""
+    if rtype in GM_COLS and export_style(policy_no) == "globemed":
+        return globemed_workbook(rtype, df)
+    if rtype in CENSUS_COLS:
+        return census_workbook({rtype: df})
+    return to_excel_bytes(df)
+
+
 def export_df(rtype, reqs):
+    if rtype in GM_COLS and export_style(_first_policy(reqs)) == "globemed":
+        return globemed_df(rtype, reqs)
     if rtype in CENSUS_COLS:
         return census_df(rtype, reqs)
     rows = []

@@ -373,11 +373,16 @@ def schools_admin():
         cur = schools[no]
         with st.form(f"sc_edit_{no}"):
             nm = st.text_input(t("sc_name"), value=cur["name"])
-            pv = st.selectbox(t("sc_provider"), names, index=names.index(cur["provider"]) if cur["provider"] in names else 0)
+            opts = names + [NEW]
+            pv = st.selectbox(t("sc_provider"), opts, index=names.index(cur["provider"]) if cur["provider"] in names else 0,
+                              format_func=lambda x: t("sc_new_provider") if x == NEW else x)
+            ec = st.columns(2)
+            pv_new = ec[0].text_input(t("sc_new_name"), key=f"sc_edit_new_{no}")
+            pv_mail = ec[1].text_input(t("sc_email"), key=f"sc_edit_mail_{no}")
             act = st.checkbox(t("sc_active"), value=cur["active"])
             if st.form_submit_button(t("save")):
                 try:
-                    e = S.update_school(no, nm, pv, act)
+                    e = S.update_school(no, nm, pv_new if pv == NEW else pv, act, pv_mail if pv == NEW else None)
                 except Exception as ex:  # noqa: BLE001
                     e = None
                     st.error(t("sc_fail").format(e=ex))

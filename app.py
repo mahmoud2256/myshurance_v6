@@ -456,7 +456,7 @@ def show_preview(file, caption):
 
 def add_member_tab():
     """إضافة عضو بالمسح الذكي: ارفع البطاقة (والكارنيه) ← قراءة ← راجع ← إنشاء الطلب."""
-    st.caption(t("scan_privacy") if ocr.claude_available() else t("scan_no_ai"))
+    st.caption(t("scan_privacy") if ocr.ai_available() else t("scan_no_ai"))
     ss = st.session_state
     ss.setdefault("up_ver", 0)
     ss.setdefault("scan_ver", 0)
@@ -956,7 +956,7 @@ def page_settings():
     else:
         st.warning(t("email_off"))
     st.subheader(t("set_scan"))
-    if ocr.claude_available():
+    if ocr.ai_available():
         st.success(t("scan_ai_on"))
     else:
         st.warning(t("scan_no_ai"))

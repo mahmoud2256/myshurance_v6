@@ -1070,27 +1070,48 @@ def globemed_df(rtype, reqs):
 
 
 def globemed_workbook(rtype, df):
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
-    wb = Workbook()
+    """بيملّا تمبلت GlobeMed الأصلي (بنفس التنسيق والملاحظات N.B اللي تحت) بالبيانات."""
+    import base64
+    from copy import copy
+    from openpyxl import load_workbook
+    import gm_templates
+    wb = load_workbook(io.BytesIO(base64.b64decode(getattr(gm_templates, "ADD" if rtype == "add" else "DEL"))))
     ws = wb.active
-    ws.title = GM_SHEET
     cols = GM_COLS[rtype]
-    ws.append(cols)
-    for c in ws[1]:
-        c.font = Font(bold=True)
-    for rec in df.to_dict("records"):
-        ws.append([rec.get(c) if pd.notna(rec.get(c)) else None for c in cols])
-    for j, col in enumerate(cols, 1):
-        ws.column_dimensions[ws.cell(1, j).column_letter].width = max(12, min(34, len(col) + 4))
-        for row in range(2, ws.max_row + 1):
-            cell = ws.cell(row, j)
-            if col in _GM_DATE_COLS:
+    recs = df.to_dict("records")
+    n = len(recs)
+    if rtype == "add" and n > 11:  # الملاحظات (صفوف 14-20) تنزل تحت آخر عضو بمسافة صف
+        first, last, ncols = 14, 20, len(cols)
+        notes = [[(ws.cell(r, c).value, copy(ws.cell(r, c)._style)) for c in range(1, ncols + 1)]
+                 for r in range(first, last + 1)]
+        heights = [ws.row_dimensions[r].height for r in range(first, last + 1)]
+        blank = copy(ws.cell(60, 60)._style)
+        for r in range(first, last + 1):
+            for c in range(1, ncols + 1):
+                ws.cell(r, c).value = None
+                ws.cell(r, c)._style = copy(blank)
+        base = n + 3
+        for i, row in enumerate(notes):
+            for c, (val, sty) in enumerate(row, 1):
+                cell = ws.cell(base + i, c)
+                cell.value, cell._style = val, sty
+            ws.row_dimensions[base + i].height = heights[i]
+    for i, rec in enumerate(recs, 2):
+        for j, col in enumerate(cols, 1):
+            v = rec.get(col)
+            v = None if v is None or (not isinstance(v, str) and pd.isna(v)) else v
+            cell = ws.cell(i, j)
+            if col in _GM_TEXT_COLS and v is not None:
+                v, cell.number_format = str(v), "@"
+            elif col in _GM_DATE_COLS:
                 cell.number_format = "dd/mm/yyyy"
-            elif col in _GM_TEXT_COLS:
-                cell.number_format = "@"
-                if cell.value is not None:
-                    cell.value = str(cell.value)
+            cell.value = v
+    mins = {"Plan/Level": 30, " Staff #": 12, "National ID": 16, "Phone number": 14, "Principle ID # ": 14,
+            "COMPANY NAME": 18, "Last Name": 16, "Second Name": 14, "First Name": 14, "Name": 30,
+            "Individual no. ( Medical card no.)": 30, "Effective date": 14, "Effective Date ": 14}
+    for j, col in enumerate(cols, 1):
+        letter = ws.cell(1, j).column_letter
+        ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 0, mins.get(col, 0))
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

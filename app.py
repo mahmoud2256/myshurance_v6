@@ -23,7 +23,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PAYLOAD_LABELS = {"name": "c_name", "staff_no": "c_staff", "card_no": "c_card", "national_id": "f_nid",
                   "phone": "f_phone", "dob": "c_dob", "gender": "c_gender", "category": "c_cat",
                   "dependency": "c_dep", "source_start": "c_start", "source_end": "c_end", "reason": "f_reason",
-                  "old_category": "c_oldcat", "new_category": "c_newcat"}
+                  "old_category": "c_oldcat", "new_category": "c_newcat", "plan": "c_plan"}
 
 
 # ───────────────────────── أدوات واجهة ─────────────────────────
@@ -35,12 +35,6 @@ html, body, [class*="css"], .stApp, button, input, textarea, select { font-famil
 header[data-testid="stHeader"] { background: transparent; }
 .block-container { padding-top: 1.5rem; max-width: 1250px; }
 [data-testid="stSidebar"] { background: linear-gradient(180deg, %TEAL%, %DARK%); %DIR% }
-@media (max-width: 640px) {
-  [data-testid="stSidebar"] { width: 50vw !important; min-width: 50vw !important; max-width: 50vw !important; }
-  [data-testid="stSidebar"] > div { width: 50vw !important; min-width: 50vw !important; }
-  [data-testid="stSidebar"] [role="radiogroup"] label { padding: 10px 6px; }
-  [data-testid="stSidebar"] [role="radiogroup"] label p { font-size: 14px; white-space: nowrap; }
-}
 [data-testid="stSidebar"] * { color: #EAF1F0; }
 [data-testid="stSidebar"] hr { border-color: rgba(255,255,255,.12); }
 .brand { display:flex; align-items:center; gap:12px; padding: 6px 4px 2px 4px; }
@@ -138,17 +132,26 @@ def member_table(df, reqs):
         o = reqs[(reqs["type"] == "delete") & reqs["status"].isin(S.OPEN_STATUSES) & reqs["member_id"].notna()]
         delmap = dict(zip(o["member_id"], o["status"]))
     dash = lambda s: s.fillna("—")  # noqa: E731
-    return pd.DataFrame({
+    cols = {
         t("c_idx"): range(1, len(df) + 1),
         t("c_name"): df["name"], t("c_staff"): dash(df["staff_no"]), t("c_card"): dash(df["card_no"]),
         t("c_policy"): df["policy_no"], t("c_company"): df["policy_no"].map(lambda p: S.school_name(p) or "—"),
-        t("c_cat"): dash(df["category"]), t("c_dep"): dash(df["dependency"]),
+        t("c_cat"): dash(df["category"]),
+        t("c_dep"): dash(df["dependency"]),
         t("c_dob"): df["dob"].map(S.fmt_date),
         t("c_gender"): df["gender"].map(lambda g: t("g_" + g) if g in ("M", "F") else "—"),
         t("c_start"): df["source_start"].map(S.fmt_date), t("c_end"): df["source_end"].map(S.fmt_date),
         t("c_mstatus"): df["status"].fillna("active").map(lambda s: t("ms_" + s)),
         t("c_delreq"): df["id"].map(lambda i: t("st_" + delmap[i]) if i in delmap else t("no_req")),
-    })
+    }
+    if "plan" in df and df["plan"].notna().any():  # الخطط بأسماء (زي SSC): عمود إضافي بعد الفئة
+        out = {}
+        for key, val in cols.items():
+            out[key] = val
+            if key == t("c_cat"):
+                out[t("c_plan")] = dash(df["plan"])
+        cols = out
+    return pd.DataFrame(cols)
 
 
 def date_or_none(iso):
@@ -448,7 +451,7 @@ def show_preview(file, caption):
 
 def add_member_tab():
     """إضافة عضو بالمسح الذكي: ارفع البطاقة (والكارنيه) ← قراءة ← راجع ← إنشاء الطلب."""
-    st.caption(t("scan_privacy") if ocr.ai_available() else t("scan_no_ai"))
+    st.caption(t("scan_privacy") if ocr.claude_available() else t("scan_no_ai"))
     ss = st.session_state
     ss.setdefault("up_ver", 0)
     ss.setdefault("scan_ver", 0)
@@ -469,8 +472,6 @@ def add_member_tab():
     if res:
         if res["engine"] == "claude":
             st.success(t("scan_engine_claude"))
-        elif res["engine"] == "gemini":
-            st.success(t("scan_engine_gemini"))
         elif res["engine"] == "tesseract":
             st.warning(t("scan_engine_ocr"))
         for w in res["warnings"]:
@@ -502,9 +503,13 @@ def add_member_tab():
                                  format_func=lambda g: t("g_" + g) if g else "—", key=f"a_g_{fv}")
         r3 = st.columns(2)
         card = r3[0].text_input(t("c_card"), value=d.get("card_no", ""), key=f"a_card_{fv}")
-        copts = ["", "A", "B", "C", "D"]
-        categ = r3[1].selectbox(t("c_cat"), copts, index=copts.index(d.get("category") or ""),
-                                format_func=lambda g: g or "—", key=f"a_cat_{fv}")
+        plans = S.policy_plans(pol)
+        if plans:  # عميل بخطط بأسماء (زي SSC): الخطة بدل الفئة
+            categ = r3[1].selectbox(t("c_plan"), [""] + plans, format_func=lambda g: g or "—", key=f"a_plan_{fv}")
+        else:
+            copts = ["", "A", "B", "C", "D"]
+            categ = r3[1].selectbox(t("c_cat"), copts, index=copts.index(d.get("category") or ""),
+                                    format_func=lambda g: g or "—", key=f"a_cat_{fv}")
         r4 = st.columns(2)
         end = r4[0].date_input(t("c_end"), value=date_or_none(d.get("source_end")), min_value=date(2020, 1, 1),
                                max_value=date(2100, 1, 1), key=f"a_end_{fv}")
@@ -519,7 +524,8 @@ def add_member_tab():
             else:
                 rec, e = S.create_add_request(pol, {"name": name, "staff_no": staff, "national_id": nid,
                                                     "phone": phone, "card_no": card, "dob": dob, "gender": gender,
-                                                    "category": categ, "source_end": end, "dependency": dep}, eff, user())
+                                                    "category": None if plans else categ, "plan": categ if plans else None,
+                                                    "source_end": end, "dependency": dep}, eff, user())
                 if e:
                     st.error(t(e))
                 else:
@@ -714,9 +720,115 @@ def page_requests():
             st.rerun()
 
 
+def new_client_tab():
+    """عميل جديد: شيت الأعضاء -> تعرّف تلقائي على الأعمدة -> تقرير -> تنفيذ (العميل + الأعضاء + تواريخ الوثيقة)."""
+    if not can_edit():
+        st.info(t("nc_admin_only"))
+        return
+    n = st.session_state.get("nc_n", 0)
+    up = st.file_uploader(t("nc_up"), type=["xlsx", "xls", "xlsm", "csv"], key=f"nc_up_{n}")
+    if not up:
+        st.caption(t("nc_hint"))
+        return
+    df, err = S.parse_allianz_file(up)
+    if err or df.empty:
+        st.error(f"{t('imp_fail')} {err or ''}")
+        return
+    det, k = S.detect_columns(df), f"{n}_{up.name}"
+    with st.expander(t("nc_map")):
+        opts, mapping, cols = [None] + list(df.columns), {}, st.columns(4)
+        for i, fld in enumerate(S.ALIASES):
+            mapping[fld] = cols[i % 4].selectbox(
+                t(PAYLOAD_LABELS[fld]), opts, index=opts.index(det[fld]) if fld in det else 0,
+                format_func=lambda c: t("imp_skip") if c is None else str(c), key=f"ncmap_{fld}_{k}")
+    if not mapping["name"]:
+        st.error(t("err_need_name"))
+        return
+    rows = S.rows_from_df(df, mapping)
+    rep = S.import_report(rows, len(df))
+
+    # بيانات العميل: مقترحة من الشيت
+    hn = {S._hn(c): c for c in df.columns}
+    first = lambda names: next((df[hn[x]].dropna().astype(str).str.strip().mode().iloc[0]  # noqa: E731
+                                for x in names if x in hn and df[hn[x]].notna().any()), "")
+    pol_cands = []
+    for x in ("policy no", "policy number", "policy", "external reference", "contnbrd"):
+        if x in hn and df[hn[x]].notna().any():
+            pol_cands.append(S.str_id(df[hn[x]].dropna().iloc[0]))
+    starts = [r["source_start"] for r in rows if r["source_start"]]
+    ends = [r["source_end"] for r in rows if r["source_end"]]
+    st.subheader(t("nc_client"))
+    c = st.columns(2)
+    name = c[0].text_input(t("nc_cname"), value=first(["reference2", "client name", "client", "company name", "company"]),
+                           key=f"ncn_{k}")
+    pol = c[1].text_input(t("c_policy"), value=pol_cands[0] if pol_cands else "", key=f"ncp_{k}")
+    if len(pol_cands) > 1:
+        st.caption(t("nc_policy_hint").format(v=" / ".join(map(str, pol_cands))))
+    pol_clean = "".join(pol.split())
+    existing = S.school_list().get(pol_clean)
+    prov_name = prov_email = None
+    if existing:
+        st.info(t("nc_exists").format(n=existing["name"]))
+    else:
+        provs = [p["name"] for p in S.provider_list()]
+        NEW = "__new__"
+        choice = st.selectbox(t("sc_provider"), provs + [NEW],
+                              format_func=lambda x: t("sc_new_provider") if x == NEW else x, key=f"ncv_{k}")
+        c2 = st.columns(2)
+        new_name = c2[0].text_input(t("sc_new_name"), key=f"ncvn_{k}")
+        prov_email = c2[1].text_input(t("sc_email"), key=f"ncve_{k}")
+        prov_name = new_name if choice == NEW else choice
+    c3 = st.columns(2)
+    d_start = c3[0].date_input(t("pol_start"), value=date_or_none(min(starts)) if starts else None, key=f"ncs_{k}")
+    d_end = c3[1].date_input(t("pol_end"), value=date_or_none(max(ends)) if ends else None, key=f"nce_{k}")
+
+    # التقرير
+    st.subheader(t("nc_report"))
+    dep = rep["by_dep"]
+    m = st.columns(4)
+    stat(m[0], rep["total"], t("nc_rows"))
+    stat(m[1], dep.get("PRINCIPAL", 0), t("nc_pr"))
+    stat(m[2], dep.get("SPOUSE", 0), t("nc_sp"))
+    stat(m[3], dep.get("CHILD", 0), t("nc_ch"))
+    if any(p != "—" for p in rep["by_plan"]):
+        st.write("")
+        st.caption(t("nc_plans"))
+        table(pd.DataFrame({t("c_plan"): list(rep["by_plan"]), t("nc_members"): list(rep["by_plan"].values())}))
+    if rep["issues"]:
+        with st.expander(t("nc_issues").format(n=len(rep["issues"])), expanded=True):
+            table(pd.DataFrame([{t("nc_row"): i["row"], t("c_name"): i["name"], t("nc_issue"): t("is_" + i["kind"])}
+                                for i in rep["issues"]]))
+    else:
+        st.success(t("nc_no_issues"))
+    st.caption(t("nc_preview"))
+    prev = pd.DataFrame(S.rows_from_df(df.head(8), mapping)).drop(columns=["_nid_raw", "_row"], errors="ignore")
+    table(prev.fillna("—").astype(str))
+
+    # التنفيذ
+    ok = st.checkbox(t("nc_confirm"), key=f"ncok_{k}")
+    if st.button(t("nc_go"), disabled=not ok, key=f"nc_go_{k}"):
+        if not name.strip() or not pol_clean.isdigit() or len(pol_clean) < 6:
+            st.error(t("err_nc_fields"))
+            return
+        try:
+            res, e = S.import_new_client(name, pol_clean, prov_name, prov_email, rows, d_start, d_end, user())
+        except Exception as ex:  # noqa: BLE001
+            st.error(t("sc_fail").format(e=ex))
+            st.info(t("nc_sql"))
+            return
+        if e:
+            st.error(t(e))
+            return
+        st.session_state["nc_n"] = n + 1
+        flash("success", t("nc_done").format(p=res["policy_no"], new=res["new"], upd=res["upd"], same=res["same"]))
+        st.rerun()
+
+
 def page_import():
     st.header(t("import"))
-    tab1, tab2 = st.tabs([t("tab_masters"), t("tab_files")])
+    tab1, tab2, tab3 = st.tabs([t("tab_masters"), t("tab_files"), t("tab_new")])
+    with tab3:
+        new_client_tab()
     with tab1:
         pol = st.selectbox(t("c_policy"), list(S.clients()), format_func=policy_label, key="mp")
         members = S.load("members")
@@ -772,20 +884,24 @@ def page_import():
         ids = st.multiselect(t("files_pick"), list(lab), default=list(lab), format_func=lab.get)
         sel = df[df["id"].isin(ids)]
         exp = S.export_df(rtype, sel)
-        need = {"add": ["Staff ID", "* Plan", "* Date of Birth ", "* Gender ", "* National ID"],
-                "delete": ["Staff ID", "* National ID"],
-                "upgrade": ["Staff ID", "* Plan", "* National ID"]}.get(rtype)
+        gm = S.export_style(pol) == "globemed" and rtype in S.GM_COLS
+        need = ({"add": [" Staff #", "Plan/Level", "Date Of Birth (dd/mm/yyyy)", "Gender", "Relation", "National ID"],
+                 "delete": ["Individual no. ( Medical card no.)"]}.get(rtype) if gm else
+                {"add": ["Staff ID", "* Plan", "* Date of Birth ", "* Gender ", "* National ID"],
+                 "delete": ["Staff ID", "* National ID"],
+                 "upgrade": ["Staff ID", "* Plan", "* National ID"]}.get(rtype))
         if need and not exp.empty:
             bad = exp[exp[need].isna().any(axis=1)]
             if not bad.empty:
-                names = (bad["* First Name"].fillna("") + " " + bad["* Family Name"].fillna("")).str.strip()
+                if gm:
+                    names = bad["Name"] if rtype == "delete" else (bad["First Name"].fillna("") + " " + bad["Last Name"].fillna(""))
+                    names = names.astype(str).str.strip()
+                else:
+                    names = (bad["* First Name"].fillna("") + " " + bad["* Family Name"].fillna("")).str.strip()
                 st.warning(t("files_missing").format(names=", ".join(names)))
         table(exp)
         c1, c2 = st.columns(2)
-        if rtype in S.CENSUS_COLS:
-            payload = S.census_workbook({rtype: exp})
-        else:
-            payload = S.to_excel_bytes(exp)
+        payload = S.request_workbook(rtype, exp, pol)
         fname = S.census_filename(rtype, sel.to_dict("records") or [{}], S.school_name(pol), pol)
         c1.download_button(t("files_dl"), payload, fname, mime=XLSX, disabled=sel.empty)
         if can_edit() and c2.button(t("files_mark_sent"), disabled=sel.empty):
@@ -804,7 +920,7 @@ def page_import():
                     f"Best regards,\n{user()}")
             if not prov["email"]:
                 st.warning(t("files_no_email").format(p=prov["name"] or "—"))
-            if rtype in ("add", "delete") and (prov["name"] or "").casefold() != "allianz":
+            if rtype in ("add", "delete") and not gm and (prov["name"] or "").casefold() != "allianz":
                 st.info(t("files_format_note"))
             st.link_button(t("files_mail"), f"mailto:{prov['email']}?subject={quote(subject)}&body={quote(body)}")
             st.caption(t("files_mail_note"))
@@ -835,7 +951,7 @@ def page_settings():
     else:
         st.warning(t("email_off"))
     st.subheader(t("set_scan"))
-    if ocr.ai_available():
+    if ocr.claude_available():
         st.success(t("scan_ai_on"))
     else:
         st.warning(t("scan_no_ai"))
@@ -1100,7 +1216,7 @@ def page_employee():
                 f'<div class="pill">{t("emp_title")}</div></div>', unsafe_allow_html=True)
     status = S.nn(m["status"]) or "active"
     c = st.columns(4)
-    stat(c[0], S.nn(m["category"]) or "—", t("c_cat"))
+    stat(c[0], S.nn(m["category"]) or S.nn(m.get("plan")) or "—", t("c_cat") if S.nn(m["category"]) or not S.nn(m.get("plan")) else t("c_plan"))
     stat(c[1], S.nn(m["dependency"]) or "—", t("c_dep"))
     stat(c[2], t("ms_" + status), t("c_mstatus"), gold=True)
     stat(c[3], pol, S.school_name(pol))
